@@ -2850,9 +2850,14 @@ result.</p>
 </tr>
 </tbody>
 </table>
-<p>Each <code>.wosac.pb</code>, <code>.wosac.json</code> and shard is written in one rename (a
-scratch file beside it, renamed over it), so a run killed while it writes
-leaves no truncated message, which would often still parse. <code>export</code> writes
+<p>Each <code>.wosac.pb</code>, <code>.wosac.json</code>, shard and <code>submission.tar.gz</code> is written
+in one rename (a scratch file beside it, renamed over it), so a run killed
+while it writes leaves no truncated message, which would often still parse.
+The shards go as a set: a <code>pack</code> that fails part of the way (an error, or
+Ctrl-C) removes the shards it wrote, so it leaves no part of a submission to
+be read as the whole of it, and can be run again into that directory; one
+that holds a submission already -- shards or <code>submission.tar.gz</code> -- is
+refused. <code>export</code> writes
 the <code>.wosac.json</code> first and the <code>.wosac.pb</code> last, removing an earlier
 export's <code>.wosac.pb</code> before: a rollout on disk always has its own sidecar,
 never none (which <code>pack</code> would take for a merged file) nor an earlier
@@ -2913,7 +2918,12 @@ rather than leave it to be packed.</p>
   and are counted in <code>padded_steps</code>.</li>
 <li><strong>A road user without a role name</strong> has no id that holds across runs: it
   is left out, with a warning naming its actor id. Two road users of one
-  role, or two roles of one object id, are refused.</li>
+  role on the current row, or of an agent's role on any row, or two roles
+  of one object id, are refused.</li>
+<li><strong>An agent re-spawned</strong> -- a new actor under its role, as a walker CARLA's
+  crowd took for run over comes back with a new actor id -- goes on as the
+  same agent: an agent is followed by its role on every row, not by the
+  actor it was on the current row.</li>
 <li><strong>A road user that comes later</strong> -- one on the scene only after the
   current row, or a hidden entity before its <code>SpawnAction</code> -- is not an
   agent, as WOSAC simulates only the objects valid at its current step.</li>
@@ -2982,7 +2992,7 @@ duplicate file in Protobuf's descriptor pool).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 05:37:54 UTC"><span class="timeago" datetime="2026-11-28T05:37:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 05:37:54 UTC">2026-11-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 14:54:53 UTC"><span class="timeago" datetime="2026-11-28T14:54:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 14:54:53 UTC">2026-11-28</span>
   </span>
 
     
