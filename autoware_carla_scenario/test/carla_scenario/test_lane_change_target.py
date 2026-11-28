@@ -301,3 +301,69 @@ class TestLaneOfALaneletIsReadInLanelet2:
         assert details["lanelet_ids"] == []
         assert details["lanelet_id"] is None
         assert not _fires_along(condition, 9)
+
+
+class TestNoLaneBesideOnTheRoad:
+    """Beside an OpenDRIVE position, a lane the road does not have (#2639).
+
+    Road 637 has lane 1 only: ``left`` stepped to lane 2, ``right`` to -1,
+    neither on the road, and the condition could never hold -- a "lane change
+    completed" never fired and a "change refused" passed whatever happened.
+    """
+
+    @pytest.mark.parametrize("lane", ["left", "right"])
+    def test_an_opendrive_position_is_refused(
+        self, loaded_map: None, lane: str
+    ) -> None:
+        from autoware_carla_scenario.conditions import EntityLaneOfCondition
+        from autoware_carla_scenario.coordinate import OpenDrivePose
+
+        position = OpenDrivePose(road_id="637", lane_id=1, s=2.0)
+        with pytest.raises(ValueError, match="Lanelet2Pose"):
+            EntityLaneOfCondition("ego", position, lane, label="x")
+
+    def test_a_world_position_is_refused(self, loaded_map: None) -> None:
+        from autoware_carla_scenario.conditions import EntityLaneOfCondition
+        from autoware_carla_scenario.coordinate import (
+            OpenDrivePose,
+            to_carla_world,
+            to_opendrive,
+        )
+
+        position = to_carla_world(OpenDrivePose(road_id="637", lane_id=1, s=2.0))
+        address = to_opendrive(position)
+        assert (address.road_id, address.lane_id) == ("637", 1)
+        with pytest.raises(ValueError, match="Lanelet2Pose"):
+            EntityLaneOfCondition("ego", position, "left", label="x")
+
+    def test_same_and_any_still_build(self, loaded_map: None) -> None:
+        from autoware_carla_scenario.conditions import EntityLaneOfCondition
+        from autoware_carla_scenario.coordinate import OpenDrivePose
+
+        position = OpenDrivePose(road_id="637", lane_id=1, s=2.0)
+        for lane in ("same", "any"):
+            EntityLaneOfCondition("ego", position, lane, label="x")
+
+    def test_a_lane_the_road_has_builds(self, loaded_map: None) -> None:
+        """Road 80 has lanes 1 to 3: beside lane 2 are 3 and 1."""
+        from autoware_carla_scenario.conditions import EntityLaneOfCondition
+        from autoware_carla_scenario.coordinate import OpenDrivePose
+
+        position = OpenDrivePose(road_id="80", lane_id=2, s=5.0)
+        lanes = {
+            lane: EntityLaneOfCondition("ego", position, lane, label="x").get_details()[
+                "lane_id"
+            ]
+            for lane in ("left", "right")
+        }
+        assert lanes == {"left": 3, "right": 1}
+
+    def test_a_lanelet_with_no_lane_beside_still_builds(self, loaded_map: None) -> None:
+        """A Lanelet2Pose keeps naming a side with nothing there (never holds)."""
+        from autoware_carla_scenario.conditions import EntityLaneOfCondition
+        from autoware_carla_scenario.coordinate import Lanelet2Pose
+
+        condition = EntityLaneOfCondition(
+            "ego", Lanelet2Pose(lanelet_id=9, s=5.0), "left", label="x"
+        )
+        assert condition.get_details()["lanelet_ids"] == []
