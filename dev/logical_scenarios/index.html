@@ -2043,6 +2043,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#lanes-beside" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lanes beside
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#opposite-lanes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2600,6 +2611,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#lanes-beside" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lanes beside
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#opposite-lanes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2911,7 +2933,7 @@ lanelet with a <code>turn_direction</code> tag):</p>
 <tr>
 <td><code>lanes_left</code>, <code>lanes_right</code></td>
 <td><code>{min, max}</code> counts</td>
-<td>How many same-direction lanes lie on that side (routing-graph neighbours, lane-changeable or not, counted outwards), on <strong>every</strong> lanelet of the segment. <code>{min: 1}</code> reads "at least one".</td>
+<td>How many same-direction lanes lie on that side, on <strong>every</strong> lanelet of the segment, counted outwards abreast of its middle: routing-graph neighbours (lane-changeable or not), and lanes the graph does not relate that lie just beyond the outer bound (<a href="#lanes-beside">Lanes beside</a>). <code>{min: 1}</code> reads "at least one".</td>
 </tr>
 <tr>
 <td><code>opposite_lane</code></td>
@@ -3067,8 +3089,16 @@ from 0.</p>
 <li><strong><code>roadside</code></strong> -- abreast of route s <code>base + ds</code>, beyond the road's edge on
   <code>side</code> -- past every same-direction lane and, when the opposite road is on
   that side, past it too, taking each lane's lanelet abreast of the route
-  point -- <code>kerb_distance</code> metres out (negative: onto the road). Faces along
-  the route.</li>
+  point (<a href="#lanes-beside">Lanes beside</a>) -- <code>kerb_distance</code> metres out
+  (negative: onto the road). The kerb is the outer lane's outer bound --
+  the one on that side of a lane running the route's way, the other of an
+  opposite lane -- and it is outside every road lanelet: while the point just
+  past it is still on one running along the road there (within 30 deg of
+  the route's heading either way: one the walks did not reach, such as a
+  junction lanelet overlapping the road), the kerb moves out to where the
+  line from the route point leaves that lanelet. One running across it -- the
+  crossing road abreast of a junction's mouth -- stops it there, on that
+  road, rather than carrying the kerb along it. Faces along the route.</li>
 </ul>
 <p>A pose the map cannot give -- no opposite lane there, no crosswalk on that
 leg, no lanelet from that approach, a <code>ds</code> running off the map -- raises when
@@ -3232,7 +3262,9 @@ far enough away.</p>
 <p>A <strong>match</strong> is a sequence of lanelets, each following the one before in the
 routing graph (vehicle participant, German traffic rules -- the same graph the
 constraint sweeper builds; no lane changes, no lanelet twice), cut into the
-pattern's segments in order:</p>
+pattern's segments in order. A lanelet the graph leaves out -- one its
+traffic rules refuse, <code>participant:vehicle=no</code> -- is never part of a match,
+not even a lone one:</p>
 <ul>
 <li>lane segments cover non-junction lanelets, junction segments junction
   lanelets (<code>turn_direction</code> tagged), so a lane segment always ends where the
@@ -3323,10 +3355,30 @@ at <code>u</code> is on the <strong>entry</strong> leg for <code>-10 m &lt;= u &
 for <code>J/2 &lt; u &lt;= J + 10 m</code>. For a junction at the end of the route, the lanelet
 it leaves on is the straightest successor (and for one at the start, the
 straightest predecessor is the one it enters on).</p>
+<h3 id="lanes-beside">Lanes beside<a class="headerlink" href="#lanes-beside" title="Permanent link">&para;</a></h3>
+<p>The same-direction lane beside a lane, on one side, is its routing-graph
+neighbour (<code>left</code>/<code>adjacentLeft</code>, <code>right</code>/<code>adjacentRight</code>). Where the graph
+has none -- a map whose lanes each have their own bound linestrings, a small
+gap between them -- it is the lane found just beyond the outer bound, probed
+as the opposite lane is (below: 1 m past the bound's point nearest the point
+abreast, within <strong>4 m</strong> of the probe): the nearest non-junction road lanelet
+there whose centreline lies at least 1 m out on that side (not the lane's
+own lanelet ahead or behind), if it heads within <strong>30 deg</strong> of the lane and
+no road border, kerb (<code>curbstone</code>), fence, guard rail or wall parts them (one
+as the bound of either facing the other, or crossing the gap between those
+bounds). One running the other way there is the opposite road, not a lane
+beside. A junction lanelet has only its graph neighbours. The walk outwards
+takes the graph neighbour first and this only where there is none, so a road
+whose lanes share their bounds counts as it always did. <code>lanes_left</code>/
+<code>lanes_right</code>, the opposite lane, <code>opposite</code> poses' <code>lane</code> and <code>roadside</code>
+poses all walk out this way. <code>lane</code> and <code>crossing</code> poses' <code>d_lane</code> does not:
+it steps through routing-graph neighbours only, so <code>lanes_right: {min: 1}</code>
+does not promise that <code>d_lane: -1</code> resolves where the lane beside is one the
+graph does not relate.</p>
 <h3 id="opposite-lanes">Opposite lanes<a class="headerlink" href="#opposite-lanes" title="Permanent link">&para;</a></h3>
 <p>The opposite lane abreast of a point is a road lanelet whose heading differs
 by at least <strong>150 deg</strong>, beside the outermost same-direction lane on either
-side there: one sharing that lane's outer bound, else one within <strong>4 m</strong>
+side there (<a href="#lanes-beside">Lanes beside</a>): one sharing that lane's outer bound, else one within <strong>4 m</strong>
 beyond it (probed 1 m past the bound's nearest point). Both lanes are followed
 along (forwards and backwards through the routing graph, not across a
 junction) to the lanelet whose centreline is nearest the point, so it is the
@@ -3495,7 +3547,7 @@ so a hand-written scenario using them passes the <a href="../typecheck/">static 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 26, 2026 19:29:21 UTC"><span class="timeago" datetime="2026-11-26T19:29:21+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 26, 2026 19:29:21 UTC">2026-11-26</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 14:14:53 UTC"><span class="timeago" datetime="2026-11-28T14:14:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 14:14:53 UTC">2026-11-28</span>
   </span>
 
     

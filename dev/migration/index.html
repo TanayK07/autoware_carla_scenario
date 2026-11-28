@@ -2237,6 +2237,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#route-searches-count-lanes-the-routing-graph-does-not-relate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route searches count lanes the routing graph does not relate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scenario_hash-leaves-the-traffic-backends-cache-executable-and-recording-out" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2503,6 +2514,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#route-searches-count-lanes-the-routing-graph-does-not-relate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route searches count lanes the routing graph does not relate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scenario_hash-leaves-the-traffic-backends-cache-executable-and-recording-out" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2755,6 +2777,30 @@
 
 
 <h1 id="migrating">Migrating<a class="headerlink" href="#migrating" title="Permanent link">&para;</a></h1>
+<h2 id="route-searches-count-lanes-the-routing-graph-does-not-relate">Route searches count lanes the routing graph does not relate<a class="headerlink" href="#route-searches-count-lanes-the-routing-graph-does-not-relate" title="Permanent link">&para;</a></h2>
+<p>A route search's lanes beside, opposite lane and roadside poses now also
+step to a same-direction lane that lies just beyond a lane's outer bound
+where the routing graph relates no neighbour, as on maps whose lanes have
+bound linestrings of their own (#2641, <a href="../logical_scenarios/#lanes-beside">Logical scenarios</a>).
+Roads whose lanes share their bounds are unchanged. On other maps a sweep
+finds other matches: <code>lanes_left</code>/<code>lanes_right</code> count more lanes, so a
+<code>{max: 0}</code> matches fewer roads and a <code>{min: 1}</code> more; <code>opposite_lane: "yes"</code>
+matches lanes that read as having none (the opposite road lies beyond the
+lane the graph did not reach), and <code>"no"</code> fewer; a match's
+<code>scenario.route.index</code> can move with them. On the nishishinjuku fixture,
+<code>opposite_lane: "yes"</code> finds 162 lone lane segments where it found 140, and
+<code>lanes_left: {max: 0}, lanes_right: {max: 0}</code> 16 where it found 35. Of
+the <code>RouteOppositePose</code>s of its 158 <code>[lane {min 40, max 60}]</code> matches that
+raised (93 of 474), 22 now resolve, and none that resolved moves. A
+<code>RouteRoadsidePose</code> lands past every lane and outside every road lanelet,
+where 117 of the 948 roadside poses of those matches (<code>ds</code> 0, 10 and 20,
+both sides) landed on a lane; its kerb is the outer lane's outer bound, no
+longer the farther of its two bounds, which on a widening lane was the inner
+one. A lanelet the routing graph leaves out (refused by its traffic rules)
+is no longer a lone lane segment's match. A <code>lane</code> pose's <code>d_lane</code> still
+steps through routing-graph neighbours only: a <code>lanes_left</code>/<code>lanes_right</code>
+range met only through a lane the graph does not relate no longer promises
+that <code>d_lane</code> reaches that lane.</p>
 <h2 id="scenario_hash-leaves-the-traffic-backends-cache-executable-and-recording-out"><code>scenario_hash</code> leaves the traffic backend's cache, executable and recording out<a class="headerlink" href="#scenario_hash-leaves-the-traffic-backends-cache-executable-and-recording-out" title="Permanent link">&para;</a></h2>
 <p>A run's <code>scenario_hash</code> no longer digests <code>traffic.options.cache_dir</code>,
 <code>traffic.options.binary</code> or <code>traffic.options.fcd_output</code>: where the SUMO
@@ -3077,7 +3123,7 @@ are written into the trajectory log.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 05:37:54 UTC"><span class="timeago" datetime="2026-11-28T05:37:54+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 05:37:54 UTC">2026-11-28</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 28, 2026 14:14:53 UTC"><span class="timeago" datetime="2026-11-28T14:14:53+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 28, 2026 14:14:53 UTC">2026-11-28</span>
   </span>
 
     
