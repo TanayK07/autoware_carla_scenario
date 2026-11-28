@@ -168,6 +168,12 @@ class TestLaneOf:
         monkeypatch.setattr(
             entity_lane_position, "road_traffic_rule", lambda road_id: "RHT"
         )
+        # It has lanes -3 to -1, so a lane beside -2 exists (#2639).
+        monkeypatch.setattr(
+            entity_lane_position,
+            "_road_has_lane",
+            lambda road_id, lane_id: road_id == "5" and -3 <= lane_id <= -1,
+        )
 
     @pytest.mark.parametrize(
         ("lane", "lane_id"),

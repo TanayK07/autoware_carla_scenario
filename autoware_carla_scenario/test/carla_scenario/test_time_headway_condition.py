@@ -26,11 +26,15 @@ def _actor(
     role: str,
     position: tuple[float, float, float],
     velocity: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    forward: tuple[float, float, float] = (1.0, 0.0, 0.0),
 ) -> MagicMock:
     actor = MagicMock()
     actor.attributes = {"role_name": role}
     actor.get_location.return_value = carla.Location(*position)
     actor.get_velocity.return_value = carla.Vector3D(*velocity)
+    actor.get_transform.return_value.get_forward_vector.return_value = carla.Vector3D(
+        *forward
+    )
     return actor
 
 
@@ -197,6 +201,67 @@ class TestDifferenceFromTimeToCollision:
             _actor("npc1", (15, 0, 0)),
         )
         assert condition.check(world, 0.0) is None
+
+    @pytest.mark.parametrize("noise", [(0.01, 0.0, 0.0), (-0.01, 0.0, 0.0)])
+    def test_velocity_noise_at_rest_is_a_standstill(
+        self, noise: tuple[float, float, float]
+    ) -> None:
+        """CARLA reports a few cm/s for a car at rest (#2639).
+
+        Taken as motion, 0.01 m/s gives a leader 10 m ahead a headway of
+        1000 s, and -0.01 m/s puts a leader in front behind the follower.
+        A standstill is the framework's (StandstillCondition's 0.1 m/s).
+        """
+        for rule in (ComparisonRule.GREATER_THAN, ComparisonRule.LESS_THAN):
+            condition = TimeHeadwayCondition(
+                source="Ego", target="npc1", value=3.0, rule=rule, label="headway"
+            )
+            world = _world(
+                _actor("Ego", (0, 0, 0), velocity=noise),
+                _actor("npc1", (10, 0, 0)),
+            )
+            assert condition.check(world, 0.0) is None
+
+    def test_a_slow_follower_looks_along_its_heading(self) -> None:
+        """Creeping at 0.5 m/s, the velocity's direction is not the road's.
+
+        The follower faces +x, its velocity points mostly sideways; the
+        leader 10 m in front is 10 m ahead (20 s), not the 6 m (12 s) the
+        velocity's direction reads.
+        """
+        condition = TimeHeadwayCondition(
+            source="Ego",
+            target="npc1",
+            value=15.0,
+            rule=ComparisonRule.GREATER_THAN,
+            label="headway",
+        )
+        world = _world(
+            _actor("Ego", (0, 0, 0), velocity=(0.3, 0.4, 0.0)),
+            _actor("npc1", (10, 0, 0)),
+        )
+        result = condition.check(world, 0.0)
+        assert result is not None
+        assert "20.00 s" in result.message
+
+    def test_a_slow_reversing_follower_looks_behind_it(self) -> None:
+        """The heading, pointed the way the follower goes: reversing, the
+        car in front of its bonnet is not ahead of it."""
+        condition = TimeHeadwayCondition(
+            source="Ego", target="npc1", value=100.0, label="headway"
+        )
+        world = _world(
+            _actor("Ego", (0, 0, 0), velocity=(-0.5, 0.0, 0.0)),
+            _actor("npc1", (10, 0, 0)),
+        )
+        assert condition.check(world, 0.0) is None
+        world = _world(
+            _actor("Ego", (0, 0, 0), velocity=(-0.5, 0.0, 0.0)),
+            _actor("npc1", (-10, 0, 0)),
+        )
+        result = condition.check(world, 0.0)
+        assert result is not None
+        assert "20.00 s" in result.message
 
 
 class TestGuards:
