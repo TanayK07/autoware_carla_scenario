@@ -27,7 +27,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import tarfile
+import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -294,7 +296,7 @@ def _current_poses(run: Mapping[str, Any]) -> dict[int, tuple[float, ...]]:
 
 
 def check_runs(
-    runs: Iterable[tuple[Mapping[str, Any], str]],
+    runs: Iterable[tuple[Optional[Mapping[str, Any]], str]],
     *,
     position_tolerance_m: float = POSITION_TOLERANCE_M,
     heading_tolerance_rad: float = HEADING_TOLERANCE_RAD,
@@ -318,12 +320,13 @@ def check_runs(
       not.
 
     A run that does not say its hash or seed (a log written before they were
-    recorded) is let through, with a warning.
+    recorded), or a rollout without its ``.wosac.json`` (metadata ``None``,
+    as :func:`read_run` reads a merged file), is let through, with a warning.
 
     Args:
         runs: ``(metadata, source)`` pairs: what a run's ``{stem}.wosac.json``
-            holds (:func:`read_run`), and where it came from, which an error
-            names.
+            holds (:func:`read_run`, ``None`` without one), and where it came
+            from, which an error names.
 
     Raises:
         ValueError: If a scenario's runs ran different scenarios, two ran
@@ -339,11 +342,21 @@ def check_runs(
         if not math.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be a finite number >= 0, not {value!r}")
     scenarios: dict[str, list[tuple[Mapping[str, Any], str]]] = {}
+    missing: list[str] = []
     for run, source in runs:
+        if run is None:
+            missing.append(source)
+            continue
         scenario_id = run.get("scenario_id")
         if not scenario_id:
             raise ValueError(f"{source} has no scenario_id")
         scenarios.setdefault(str(scenario_id), []).append((run, source))
+    if missing:
+        logger.warning(
+            "no .wosac.json beside %s: cannot check they are rollouts of "
+            "their scenario",
+            ", ".join(missing),
+        )
     for scenario_id in sorted(scenarios):
         _check_scenario_runs(
             scenario_id,
@@ -559,14 +572,23 @@ def write_submission(
 
     Raises:
         ValueError: If *shards* is not a whole number from 1 to the number
-            of scenarios, or *output_dir* holds shards already (which an
-            archive of the new ones would be mixed up with).
+            of scenarios, or *output_dir* holds a submission already (shards,
+            which an archive of the new ones would be mixed up with, or an
+            archive).
+
+    Each shard and the archive is written in one rename, and a write that
+    fails (an exception, or Ctrl-C) removes the shards it wrote: it leaves
+    no part of a submission, which would read as the whole of it.
     """
     count = len(submission.scenario_rollouts)
     shards = checked_count(shards, "shards", 1, max(count, 1))
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    # The archive too: it would be overwritten, or left beside shards it
+    # does not hold.
     stale = sorted(directory.glob(f"{SHARD_PREFIX}-*"))
+    if (directory / TARBALL_NAME).exists():
+        stale.insert(0, directory / TARBALL_NAME)
     if stale:
         raise ValueError(
             f"{directory} holds a submission already ({stale[0].name}): write "
@@ -587,20 +609,37 @@ def write_submission(
             setattr(header, field.name, value)
     head = header.SerializeToString(deterministic=True)
     paths: list[Path] = []
-    for index in range(shards):
-        start = index * count // shards
-        stop = (index + 1) * count // shards
-        path = directory / shard_name(index, shards)
-        # In one rename: a run killed mid-shard leaves no truncated shard,
-        # which would parse as a submission short of scenarios.
-        write_chunks_atomically(
-            path, _shard_chunks(head, submission.scenario_rollouts[start:stop])
-        )
-        paths.append(path)
-    if tar:
-        archive = directory / TARBALL_NAME
-        with tarfile.open(archive, "w:gz") as stream:
-            for path in paths:
-                stream.add(path, arcname=path.name)
-        paths.append(archive)
+    try:
+        for index in range(shards):
+            start = index * count // shards
+            stop = (index + 1) * count // shards
+            path = directory / shard_name(index, shards)
+            # In one rename: a run killed mid-shard leaves no truncated shard,
+            # which would parse as a submission short of scenarios.
+            write_chunks_atomically(
+                path, _shard_chunks(head, submission.scenario_rollouts[start:stop])
+            )
+            paths.append(path)
+        if tar:
+            archive = directory / TARBALL_NAME
+            # Through a scratch file (a dot first, so no glob for the
+            # archive's name finds it) renamed over it: a run killed
+            # mid-write leaves no truncated archive.
+            scratch = directory / f".{TARBALL_NAME}.{uuid.uuid4().hex}.tmp"
+            try:
+                with tarfile.open(scratch, "x:gz") as stream:
+                    for path in paths:
+                        stream.add(path, arcname=path.name)
+                os.replace(scratch, archive)
+            except BaseException:
+                scratch.unlink(missing_ok=True)
+                raise
+            paths.append(archive)
+    except BaseException:
+        # The shards go as a set: the ones written before a failure are
+        # removed, so none is left to be read as the whole submission, and
+        # the directory takes the write again (#2643).
+        for path in paths:
+            path.unlink(missing_ok=True)
+        raise
     return paths

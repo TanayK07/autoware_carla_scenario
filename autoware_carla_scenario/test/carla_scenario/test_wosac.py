@@ -26,6 +26,7 @@ from autoware_carla_scenario.wosac import (
     read_rollouts,
     read_run,
     read_submission,
+    rollout_files,
     scenario_id_of,
     scenario_pb2,
     shard_name,
@@ -268,6 +269,76 @@ def test_an_agent_gone_holds_its_last_pose(tmp_path: Path) -> None:
     np.testing.assert_allclose(car.center_x[:19], np.arange(11, 30), atol=1e-5)
     np.testing.assert_allclose(car.center_x[19:], 29.0)
     assert list(car.valid) == [True] * 19 + [False] * 61
+
+
+def test_an_agent_respawned_under_its_role_goes_on(tmp_path: Path) -> None:
+    """An agent is followed by its role on every row, not by the actor id it
+    had on the current row: a walker CARLA's crowd took for run over comes
+    back as a new actor of its role (``PedestrianEntity._revive``), and is
+    the same agent (#2643)."""
+    walker = {
+        "type": "actor",
+        "id": 2,
+        "type_id": "walker.pedestrian.0001",
+        "role": "p1",
+        "extent": [0.3, 0.3, 0.9],
+        "center": [0.0, 0.0, 0.0],
+    }
+    revived = {**walker, "id": 3}
+
+    def state(actor: dict, row: int) -> Optional[list]:
+        if actor is walker and row >= 30:
+            return None
+        if actor is revived and row < 30:
+            return None
+        return _state(actor["id"], float(row), 0.0)
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", actors=(EGO, walker, revived), state=state
+    )
+    rollout = trajectory_log_to_rollout(log, with_boxes=True)
+    track = _trajectories(rollout.rollouts)[object_id_of("p1")]
+
+    np.testing.assert_allclose(track.center_x, np.arange(11, 91), atol=1e-5)
+    assert list(track.valid) == [True] * 80
+    (agent,) = [a for a in rollout.agents if a.role == "p1"]
+    assert agent.actor_id == 2
+    assert agent.valid_steps == 80
+
+
+def test_two_actors_of_one_role_on_a_later_row_are_refused(tmp_path: Path) -> None:
+    twin = {**CAR, "id": 9}
+
+    def state(actor: dict, row: int) -> Optional[list]:
+        if actor is twin and row < 40:
+            return None
+        return _state(actor["id"], float(row), 0.0)
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", actors=(EGO, CAR, twin), state=state
+    )
+    with pytest.raises(ValueError, match="actors 2 and 9 are both 'npc1'"):
+        trajectory_log_to_rollout(log)
+
+
+def test_two_actors_of_a_role_that_is_no_agent_do_not_stop_the_export(
+    tmp_path: Path,
+) -> None:
+    """Only the agents are read after the current row: two road users of
+    one role that come later (no agents) are not refused."""
+    late = {**CAR, "id": 8, "role": "late"}
+    twin = {**late, "id": 9}
+
+    def state(actor: dict, row: int) -> Optional[list]:
+        if actor in (late, twin) and row < 40:
+            return None
+        return _state(actor["id"], float(row), 0.0)
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", actors=(EGO, CAR, late, twin), state=state
+    )
+    rollout = trajectory_log_to_rollout(log)
+    assert [a.actor_id for a in rollout.agents] == [EGO["id"], CAR["id"]]
 
 
 def test_the_agents_are_the_road_users_on_the_scene_at_the_current_row(
@@ -695,6 +766,68 @@ def test_a_shard_killed_mid_write_leaves_no_shard(
     assert list(out.iterdir()) == []
 
 
+def test_a_failed_write_leaves_no_shard_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shards go as a set: one that fails takes the shards written before
+    it with it, so no part of a submission is left to be read as the whole
+    of it, and the write can be run again (#2643)."""
+    from autoware_carla_scenario import atomic_file
+
+    scenarios = merge_rollouts([_rollout(tmp_path, f"r{n}", f"S{n}") for n in range(3)])
+    submission = build_submission(scenarios, {"unique_method_name": "m"})
+    real = atomic_file.os.replace
+
+    def replace(src: str, dst: str) -> None:
+        if Path(dst).name == shard_name(1, 3):
+            raise KeyboardInterrupt
+        real(src, dst)
+
+    monkeypatch.setattr(atomic_file.os, "replace", replace)
+    out = tmp_path / "submission"
+    with pytest.raises(KeyboardInterrupt):
+        write_submission(submission, out, shards=3)
+    assert list(out.iterdir()) == []
+    monkeypatch.setattr(atomic_file.os, "replace", real)
+    paths = write_submission(submission, out, shards=3)
+    assert read_submission(paths) == submission
+
+
+def test_a_failed_archive_leaves_no_archive_nor_shards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive goes in one rename too: a pack killed while it writes
+    leaves no truncated ``submission.tar.gz`` (#2643)."""
+    scenarios = merge_rollouts([_rollout(tmp_path, f"r{n}", f"S{n}") for n in range(2)])
+    submission = build_submission(scenarios, {"unique_method_name": "m"})
+    real = tarfile.TarFile.add
+
+    def add(self: tarfile.TarFile, name: str, *args: Any, **kwargs: Any) -> None:
+        real(self, name, *args, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tarfile.TarFile, "add", add)
+    out = tmp_path / "submission"
+    with pytest.raises(KeyboardInterrupt):
+        write_submission(submission, out, shards=2, tar=True)
+    assert list(out.iterdir()) == []
+
+
+def test_a_directory_holding_an_archive_is_refused(tmp_path: Path) -> None:
+    """An earlier pack's archive counts as a submission: it would be
+    overwritten, or left beside shards it does not hold (#2643)."""
+    scenarios = merge_rollouts([_rollout(tmp_path, "r0", "S0")])
+    submission = build_submission(scenarios, {"unique_method_name": "m"})
+    out = tmp_path / "submission"
+    out.mkdir()
+    (out / TARBALL_NAME).write_bytes(b"an earlier archive")
+    with pytest.raises(
+        ValueError, match=f"holds a submission already \\({TARBALL_NAME}"
+    ):
+        write_submission(submission, out)
+    assert sorted(p.name for p in out.iterdir()) == [TARBALL_NAME]
+
+
 def test_the_submission_is_written_in_shards(tmp_path: Path) -> None:
     scenarios = merge_rollouts([_rollout(tmp_path, f"r{n}", f"S{n}") for n in range(5)])
     submission = build_submission(
@@ -1024,6 +1157,25 @@ def test_a_run_that_does_not_say_its_seed_is_let_through_with_a_warning(
     with caplog.at_level(logging.WARNING):
         check_runs(runs)
     assert "cannot tell that Run-0, Run-1 ran the scenario" in caplog.text
+
+
+def test_a_rollout_without_its_sidecar_is_let_through_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``read_run()`` is ``None`` for a rollout without its ``.wosac.json``
+    (a merged file), which ``check_runs()`` lets through with the warning
+    the command gives, as docs/wosac.md's example passes it (#2643)."""
+    for n in range(2):
+        _write_log(tmp_path / f"CutIn-{n}.trajectory.jsonl", extra=(_run_record(n),))
+        write_rollout(tmp_path / f"CutIn-{n}.trajectory.jsonl", scenario_id="CutIn")
+    (tmp_path / "CutIn-1.wosac.json").unlink()
+    files = rollout_files([tmp_path])
+    with caplog.at_level(logging.WARNING):
+        check_runs((read_run(f), str(f)) for f in files)
+    assert (
+        f"no .wosac.json beside {tmp_path / 'CutIn-1.wosac.pb'}: cannot check "
+        "they are rollouts of their scenario"
+    ) in caplog.text
 
 
 @pytest.mark.parametrize("tolerance", [-1.0, math.inf, math.nan])

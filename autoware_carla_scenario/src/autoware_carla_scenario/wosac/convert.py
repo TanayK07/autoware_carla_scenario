@@ -19,13 +19,15 @@ derived from its role name (:func:`object_id_of`), which the scenario gives
 it, so an entity has the same id in every run of a scenario, whatever CARLA
 actor id it got.  A row where an agent is not in the log (it was despawned, or
 the log skipped the tick) holds its last pose, and is marked invalid in
-``valid`` when the boxes are written (``with_boxes``).
+``valid`` when the boxes are written (``with_boxes``).  An agent is followed
+by its role on every row, so a new actor of its role (a walker CARLA's crowd
+took for run over, re-spawned) goes on as the same agent.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -194,6 +196,45 @@ def object_type_of(type_id: str) -> int:
     return _TRACK.TYPE_OTHER
 
 
+def _roles_at(
+    log: _Log,
+    states: Any,
+    frame: int,
+    include_ego: bool,
+    path: Path,
+    only: Optional[Container[str]] = None,
+) -> tuple[dict[str, tuple[int, int]], list[int]]:
+    """The road users of the (N, 10) actor *states* of the tick on *frame*
+    that are on the scene, by canonical role: each one's (index in *states*,
+    actor id), in the order the log has them; and the actor ids of the ones
+    without a role name.  Two of one role are refused.
+
+    With *only* (the agents' roles), the others are left out unchecked: a
+    road user that is not an agent is not read, so two of its role on a row
+    after the current one do not stop the export."""
+    roles: dict[str, tuple[int, int]] = {}
+    unnamed: list[int] = []
+    for index in np.flatnonzero(log.present(states, frame)):
+        actor_id = int(states[index][0])
+        actor = log.actors[actor_id]
+        if is_ego(actor.role) and not include_ego:
+            continue
+        if not actor.role:
+            unnamed.append(actor_id)
+            continue
+        role = canonical_role_name(actor.role)
+        if only is not None and role not in only:
+            continue
+        if role in roles:
+            raise ValueError(
+                f"{path}: actors {roles[role][1]} and {actor_id} are both "
+                f"{role!r}: an agent's object id is its role's, which has to be "
+                "one actor's"
+            )
+        roles[role] = (int(index), actor_id)
+    return roles, unnamed
+
+
 def _agents_at(
     log: _Log, frame: int, include_ego: bool, path: Path
 ) -> list[tuple[int, str]]:
@@ -203,26 +244,7 @@ def _agents_at(
     One without a role name has no id that holds across runs, and is left
     out with a warning; two of one role are refused.
     """
-    agents: list[tuple[int, str]] = []
-    unnamed: list[int] = []
-    roles: dict[str, int] = {}
-    states = log.states(frame)
-    for state in states[log.present(states, frame)]:
-        actor_id = int(state[0])
-        actor = log.actors[actor_id]
-        if is_ego(actor.role) and not include_ego:
-            continue
-        if not actor.role:
-            unnamed.append(actor_id)
-            continue
-        role = canonical_role_name(actor.role)
-        if role in roles:
-            raise ValueError(
-                f"{path}: actors {roles[role]} and {actor_id} are both {role!r}: "
-                "an agent's object id is its role's, which has to be one actor's"
-            )
-        roles[role] = actor_id
-        agents.append((actor_id, role))
+    roles, unnamed = _roles_at(log, log.states(frame), frame, include_ego, path)
     if unnamed:
         logger.warning(
             "%s: leaving out actors %s, which have no role name to give them "
@@ -230,7 +252,7 @@ def _agents_at(
             path,
             ", ".join(str(i) for i in unnamed),
         )
-    return agents
+    return [(actor_id, role) for role, (_, actor_id) in roles.items()]
 
 
 def trajectory_log_to_rollout(
@@ -328,9 +350,12 @@ def trajectory_log_to_rollout(
     frame_of = _MapFrame.of(log.map) if map_frame else _MapFrame(np.zeros(3))
     actor_ids = [actor_id for actor_id, _ in roles]
     actors = [log.actors[i] for i in actor_ids]
+    agent_roles = {role for _, role in roles}
 
     # Row 0 is the current one, which every agent is on; the rest hold the
-    # last pose where an agent is not.
+    # last pose where an agent is not.  An agent is its role on every row,
+    # whichever actor has it there: a walker CARLA's crowd took for run over
+    # is replaced by a new actor of its role (#2643).
     count = len(actors)
     positions = np.zeros((steps + 1, count, 3))
     headings = np.zeros((steps + 1, count))
@@ -341,14 +366,16 @@ def trajectory_log_to_rollout(
             positions[row] = positions[row - 1]
             headings[row] = headings[row - 1]
         states = log.states(frame)
-        states = states[log.present(states, frame)]
-        index = {int(state[0]): n for n, state in enumerate(states)}
-        here = np.array([i in index for i in actor_ids], dtype=bool)
+        on_row, _ = _roles_at(log, states, frame, include_ego, path, agent_roles)
+        found = [on_row.get(role) for _, role in roles]
+        here = np.array([f is not None for f in found], dtype=bool)
         if not here.any():
             continue
-        picked = states[[index[i] for i in actor_ids if i in index]]
+        picked = [f for f in found if f is not None]
         positions[row, here], headings[row, here], _ = box_poses(
-            frame_of, picked, [a for a, h in zip(actors, here) if h]
+            frame_of,
+            states[[index for index, _ in picked]],
+            [log.actors[actor_id] for _, actor_id in picked],
         )
         valid[row, here] = True
 

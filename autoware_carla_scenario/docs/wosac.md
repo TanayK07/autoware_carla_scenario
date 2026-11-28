@@ -233,9 +233,14 @@ result.
 | `submission.binproto-00000-of-00001` | One serialised `SimAgentsChallengeSubmission` per shard: the metadata, and a contiguous share of the scenarios, sorted by `scenario_id` (`read_submission()` reads them back as one: every shard's scenarios, and the metadata once, the last shard's) |
 | `submission.tar.gz` | The shards, with `--tar` |
 
-Each `.wosac.pb`, `.wosac.json` and shard is written in one rename (a
-scratch file beside it, renamed over it), so a run killed while it writes
-leaves no truncated message, which would often still parse. `export` writes
+Each `.wosac.pb`, `.wosac.json`, shard and `submission.tar.gz` is written
+in one rename (a scratch file beside it, renamed over it), so a run killed
+while it writes leaves no truncated message, which would often still parse.
+The shards go as a set: a `pack` that fails part of the way (an error, or
+Ctrl-C) removes the shards it wrote, so it leaves no part of a submission to
+be read as the whole of it, and can be run again into that directory; one
+that holds a submission already -- shards or `submission.tar.gz` -- is
+refused. `export` writes
 the `.wosac.json` first and the `.wosac.pb` last, removing an earlier
 export's `.wosac.pb` before: a rollout on disk always has its own sidecar,
 never none (which `pack` would take for a merged file) nor an earlier
@@ -268,7 +273,12 @@ What the log does not hold is held, never made up:
   and are counted in `padded_steps`.
 - **A road user without a role name** has no id that holds across runs: it
   is left out, with a warning naming its actor id. Two road users of one
-  role, or two roles of one object id, are refused.
+  role on the current row, or of an agent's role on any row, or two roles
+  of one object id, are refused.
+- **An agent re-spawned** -- a new actor under its role, as a walker CARLA's
+  crowd took for run over comes back with a new actor id -- goes on as the
+  same agent: an agent is followed by its role on every row, not by the
+  actor it was on the current row.
 - **A road user that comes later** -- one on the scene only after the
   current row, or a hidden entity before its `SpawnAction` -- is not an
   agent, as WOSAC simulates only the objects valid at its current step.
