@@ -1,5 +1,28 @@
 # Migrating
 
+## Route searches count lanes the routing graph does not relate
+
+A route search's lanes beside, opposite lane and roadside poses now also
+step to a same-direction lane that lies just beyond a lane's outer bound
+where the routing graph relates no neighbour, as on maps whose lanes have
+bound linestrings of their own (#2641, [Logical scenarios](logical_scenarios.md#lanes-beside)).
+Roads whose lanes share their bounds are unchanged. On other maps a sweep
+finds other matches: `lanes_left`/`lanes_right` count more lanes, so a
+`{max: 0}` matches fewer roads and a `{min: 1}` more; `opposite_lane: "yes"`
+matches lanes that read as having none (the opposite road lies beyond the
+lane the graph did not reach), and `"no"` fewer; a match's
+`scenario.route.index` can move with them. On the nishishinjuku fixture,
+`opposite_lane: "yes"` finds 162 lone lane segments where it found 140, and
+`lanes_left: {max: 0}, lanes_right: {max: 0}` 15 where it found 35. Of
+the `RouteOppositePose`s of its 158 `[lane {min 40, max 60}]` matches that
+raised (93 of 474), 22 now resolve, and none that resolved moves. A
+`RouteRoadsidePose` lands past every lane and outside every road lanelet,
+where 117 of the 948 roadside poses of those matches (`ds` 0, 10 and 20,
+both sides) landed on a lane; its kerb is the outer lane's outer bound, no
+longer the farther of its two bounds, which on a widening lane was the inner
+one. A lanelet the routing graph leaves out (refused by its traffic rules)
+is no longer a lone lane segment's match.
+
 ## `scenario_hash` leaves the traffic backend's cache, executable and recording out
 
 A run's `scenario_hash` no longer digests `traffic.options.cache_dir`,

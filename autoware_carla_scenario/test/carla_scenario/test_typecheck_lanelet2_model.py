@@ -509,6 +509,15 @@ def test_the_routing_graph(lanelet_map: Any, graph: Any) -> None:
     assert conflicts > 0
 
 
+def test_the_lanelets_the_routing_graph_has(lanelet_map: Any, graph: Any) -> None:
+    passable = graph.passableLaneletSubmap()
+    assert isinstance(passable, lanelet2.core.LaneletSubmap)
+    layer = passable.laneletLayer
+    assert isinstance(layer, lanelet2.core.LaneletLayer)
+    ids = {lanelet.id for lanelet in layer}
+    assert ids and ids <= {lanelet.id for lanelet in lanelet_map.laneletLayer}
+
+
 def test_the_shortest_path(lanelet_map: Any, graph: Any) -> None:
     core = lanelet2.core
     lanelets = list(lanelet_map.laneletLayer)

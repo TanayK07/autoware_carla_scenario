@@ -367,6 +367,14 @@ class LaneletLayer:
         raise NotImplementedError()
 
 
+# A part of a map: RoutingGraph.passableLaneletSubmap() (routing.codon). Only
+# its lanelet layer is declared.
+class LaneletSubmap:
+    @property
+    def laneletLayer(self) -> LaneletLayer:
+        raise NotImplementedError()
+
+
 class Polygon3d:
     @property
     def id(self) -> int:
