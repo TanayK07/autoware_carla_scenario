@@ -262,9 +262,12 @@ from 0.
   (negative: onto the road). The kerb is the outer lane's outer bound --
   the one on that side of a lane running the route's way, the other of an
   opposite lane -- and it is outside every road lanelet: while the point just
-  past it is still on one (one the walks did not reach, such as a junction
-  lanelet overlapping the road), the kerb moves out to where the line from
-  the route point leaves that lanelet. Faces along the route.
+  past it is still on one running along the road there (within 30 deg of
+  the route's heading either way: one the walks did not reach, such as a
+  junction lanelet overlapping the road), the kerb moves out to where the
+  line from the route point leaves that lanelet. One running across it -- the
+  crossing road abreast of a junction's mouth -- stops it there, on that
+  road, rather than carrying the kerb along it. Faces along the route.
 
 A pose the map cannot give -- no opposite lane there, no crosswalk on that
 leg, no lanelet from that approach, a `ds` running off the map -- raises when
@@ -514,13 +517,18 @@ gap between them -- it is the lane found just beyond the outer bound, probed
 as the opposite lane is (below: 1 m past the bound's point nearest the point
 abreast, within **4 m** of the probe): the nearest non-junction road lanelet
 there whose centreline lies at least 1 m out on that side (not the lane's
-own lanelet ahead or behind), if it heads within **30 deg** of the lane. One
-running the other way there is the opposite road, not a lane beside. A
-junction lanelet has only its graph neighbours. The walk outwards takes the
-graph neighbour first and this only where there is none, so a road whose
-lanes share their bounds counts as it always did. `lanes_left`/`lanes_right`,
-the opposite lane, `opposite` poses' `lane` and `roadside` poses all walk out
-this way.
+own lanelet ahead or behind), if it heads within **30 deg** of the lane and
+no road border, kerb (`curbstone`), fence, guard rail or wall parts them (one
+as the bound of either facing the other, or crossing the gap between those
+bounds). One running the other way there is the opposite road, not a lane
+beside. A junction lanelet has only its graph neighbours. The walk outwards
+takes the graph neighbour first and this only where there is none, so a road
+whose lanes share their bounds counts as it always did. `lanes_left`/
+`lanes_right`, the opposite lane, `opposite` poses' `lane` and `roadside`
+poses all walk out this way. `lane` and `crossing` poses' `d_lane` does not:
+it steps through routing-graph neighbours only, so `lanes_right: {min: 1}`
+does not promise that `d_lane: -1` resolves where the lane beside is one the
+graph does not relate.
 
 ### Opposite lanes
 

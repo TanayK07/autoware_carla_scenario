@@ -38,7 +38,7 @@ from ..trajectory.relative_lane import (
     shift_lanes,
 )
 from .frame import RouteFrame
-from .geometry import _segment_intersection, paths_from_left
+from .geometry import BESIDE_MAX_TURN_DEG, _segment_intersection, paths_from_left
 
 if TYPE_CHECKING:
     from lanelet2.core import ConstLanelet
@@ -338,14 +338,21 @@ def _roadside(
     # Still on a road lanelet just past that bound -- one the walks did not
     # reach, or the edge lanelet itself where it is not abreast of the point
     # -- the kerb is where the line out of the route point leaves it, until
-    # it is on none.
+    # it is on none.  Only a lanelet running along the road there is stepped
+    # past: one running across it (a crossing road at a junction's mouth)
+    # would carry the kerb along that road, far from the route.
     seen: set[int] = set()
     for _hop in range(_MAX_KERB_HOPS):
-        on = _road_at(frame, kx + nx * _KERB_PROBE_M, ky + ny * _KERB_PROBE_M, seen)
+        px, py = kx + nx * _KERB_PROBE_M, ky + ny * _KERB_PROBE_M
+        on = _road_at(frame, px, py, seen)
         if on is None:
             break
         road: ConstLanelet = on
         seen.add(int(road.id))
+        road_s, _t = _arc(road, px, py)
+        across = abs(math.sin(_heading_at(_centreline(road), road_s) - heading))
+        if across > math.sin(math.radians(BESIDE_MAX_TURN_DEG)):
+            break
         out = _exit_along(road, kx, ky, nx, ny)
         kx, ky = kx + nx * out, ky + ny * out
     distance = float(pose.kerb_distance)

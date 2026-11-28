@@ -121,6 +121,9 @@ BESIDE_MAX_TURN_DEG = 30.0
 _BESIDE_MIN_OFFSET_M = 1.0
 #: How far (m) beyond a bound it is probed for the lanelet past it.
 _PROBE_M = 1.0
+#: The linestring types that part a road from what is beyond: a lane found
+#: beside another by where it is is not one across one of these.
+_BARRIER_TYPES = {"road_border", "curbstone", "fence", "guard_rail", "wall"}
 #: The most same-direction lanes counted on one side.
 _MAX_LANES = 12
 #: The most lanelets :meth:`MapFeatures.abreast` walks along a lane.
@@ -190,6 +193,12 @@ class Crosswalk:
     u: float
     point: tuple[float, float]
     heading: float
+
+
+def _is_barrier(line: ConstLineString3d) -> bool:
+    """Whether *line* parts a road from what is beyond: its type is one of
+    :data:`_BARRIER_TYPES`."""
+    return "type" in line.attributes and str(line.attributes["type"]) in _BARRIER_TYPES
 
 
 def _segment_intersection(
@@ -285,6 +294,8 @@ class MapFeatures:
     _merges: dict[tuple[int, str], bool]
     _routable: set[int]
     _routable_known: bool
+    _barriers: list[tuple[float, float, float, float, list[tuple[float, float]]]]
+    _barriers_known: bool
 
     def __init__(self, lanelet_map: LaneletMap, routing_graph: RoutingGraph) -> None:
         self.map = lanelet_map
@@ -298,6 +309,8 @@ class MapFeatures:
         self._merges = {}
         self._routable = set()
         self._routable_known = False
+        self._barriers = []
+        self._barriers_known = False
 
     # -- lanelets ------------------------------------------------------------
 
@@ -518,8 +531,11 @@ class MapFeatures:
         within :data:`OPPOSITE_SEARCH_M` of that.  The nearest road lanelet
         there that is not a junction lanelet, nor *lanelet*'s own lane ahead
         or behind, is the one -- if it heads within
-        :data:`BESIDE_MAX_TURN_DEG` of *lanelet*; one running the other way
-        there means there is none.  ``None`` for a junction lanelet.
+        :data:`BESIDE_MAX_TURN_DEG` of *lanelet* and no road border (nor
+        kerb, fence, guard rail or wall) parts them: neither bound facing
+        the other is one, nor does one cross the gap between those bounds; one
+        running the other way there means there is none.  ``None`` for a
+        junction lanelet.
         """
         if self.is_junction(lanelet):
             return None
@@ -547,12 +563,49 @@ class MapFeatures:
             if sign * (hx * (cy - my) - hy * (cx - mx)) < _BESIDE_MIN_OFFSET_M:
                 continue
             turn = math.degrees(_turn(heading, _heading_at(other_points, s)))
+            facing = nearby.rightBound if side == "left" else nearby.leftBound
+            beside = (
+                turn <= BESIDE_MAX_TURN_DEG
+                and not _is_barrier(bound)
+                and not _is_barrier(facing)
+                and not self._parted(
+                    self.nearest_on(bound, mx, my), self.nearest_on(facing, mx, my)
+                )
+            )
             key = (gap, int(nearby.id))
             if best is None or key < best[:2]:
-                best = (gap, int(nearby.id), nearby, turn <= BESIDE_MAX_TURN_DEG)
+                best = (gap, int(nearby.id), nearby, beside)
         if best is None or not best[3]:
             return None
         return best[2]
+
+    def _parted(self, a: tuple[float, float], b: tuple[float, float]) -> bool:
+        """Whether a linestring of :data:`_BARRIER_TYPES` crosses the
+        segment from *a* to *b* (never, when they are one point)."""
+        if math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6:
+            return False
+        if not self._barriers_known:
+            for line in self.map.lineStringLayer:
+                if "type" not in line.attributes:
+                    continue
+                if str(line.attributes["type"]) not in _BARRIER_TYPES:
+                    continue
+                points = [(float(p.x), float(p.y)) for p in line]
+                if len(points) < 2:
+                    continue
+                xs = [p[0] for p in points]
+                ys = [p[1] for p in points]
+                self._barriers.append((min(xs), min(ys), max(xs), max(ys), points))
+            self._barriers_known = True
+        lo_x, hi_x = min(a[0], b[0]), max(a[0], b[0])
+        lo_y, hi_y = min(a[1], b[1]), max(a[1], b[1])
+        for x0, y0, x1, y1, points in self._barriers:
+            if x1 < lo_x or x0 > hi_x or y1 < lo_y or y0 > hi_y:
+                continue
+            for q0, q1 in zip(points, points[1:]):
+                if _segment_intersection(a, b, q0, q1) is not None:
+                    return True
+        return False
 
     def lanes_beside(self, lanelet: ConstLanelet, side: str) -> int:
         """How many same-direction lanes lie on its *side*, abreast of its

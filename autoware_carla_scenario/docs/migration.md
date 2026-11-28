@@ -13,7 +13,7 @@ matches lanes that read as having none (the opposite road lies beyond the
 lane the graph did not reach), and `"no"` fewer; a match's
 `scenario.route.index` can move with them. On the nishishinjuku fixture,
 `opposite_lane: "yes"` finds 162 lone lane segments where it found 140, and
-`lanes_left: {max: 0}, lanes_right: {max: 0}` 15 where it found 35. Of
+`lanes_left: {max: 0}, lanes_right: {max: 0}` 16 where it found 35. Of
 the `RouteOppositePose`s of its 158 `[lane {min 40, max 60}]` matches that
 raised (93 of 474), 22 now resolve, and none that resolved moves. A
 `RouteRoadsidePose` lands past every lane and outside every road lanelet,
@@ -21,7 +21,10 @@ where 117 of the 948 roadside poses of those matches (`ds` 0, 10 and 20,
 both sides) landed on a lane; its kerb is the outer lane's outer bound, no
 longer the farther of its two bounds, which on a widening lane was the inner
 one. A lanelet the routing graph leaves out (refused by its traffic rules)
-is no longer a lone lane segment's match.
+is no longer a lone lane segment's match. A `lane` pose's `d_lane` still
+steps through routing-graph neighbours only: a `lanes_left`/`lanes_right`
+range met only through a lane the graph does not relate no longer promises
+that `d_lane` reaches that lane.
 
 ## `scenario_hash` leaves the traffic backend's cache, executable and recording out
 

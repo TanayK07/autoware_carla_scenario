@@ -12,6 +12,7 @@ and a lanelet the traffic rules refuse is no route of its own.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,10 @@ import lanelet2.core
 import lanelet2.geometry
 import pytest
 
-from autoware_carla_scenario import RouteOppositePose, RouteRoadsidePose
+from autoware_carla_scenario import RouteLanePose, RouteOppositePose, RouteRoadsidePose
 from autoware_carla_scenario.route import parse_route_search
 from autoware_carla_scenario.route.frame import RouteFrame
-from autoware_carla_scenario.route.geometry import MapFeatures
+from autoware_carla_scenario.route.geometry import MapFeatures, _centreline, _point_at
 from autoware_carla_scenario.route.positions import resolve_route_pose
 from autoware_carla_scenario.route.search import find_route_matches
 
@@ -127,6 +128,34 @@ class TestNishishinjuku:
                 if _road_lanelets_at(nishishinjuku[0], pose.x, pose.y):
                     on_road.append((match.lanelet_ids, side))
         assert on_road == []
+
+    def test_a_lane_across_a_road_border_is_not_beside(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """558's right bound is a painted line, but a road border (2775)
+        runs in the gap to 124419, a private road beyond the kerb."""
+        features: Any = MapFeatures(*nishishinjuku)
+        assert features.neighbour(features.lanelet(558), "right") is None
+        assert features.lanes_beside(features.lanelet(558), "right") == 0
+        assert features.lanes_beside(features.lanelet(124419), "left") == 0
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "ds", "side"),
+        [(133, -5.0, "right"), (132, -5.0, "right"), (225, 0.0, "right")],
+    )
+    def test_a_roadside_pose_at_a_junction_mouth_stays_near_the_route(
+        self, nishishinjuku: tuple[Any, Any], lanelet_id: int, ds: float, side: str
+    ) -> None:
+        """Abreast of a junction's mouth the line out of the route runs
+        along the crossing road: the kerb does not step down it."""
+        frame = self._frame(nishishinjuku, (lanelet_id,))
+        base: Any = resolve_route_pose(RouteLanePose(ds=ds, anchor="end"), frame)
+        lanelet = nishishinjuku[0].laneletLayer[base.lanelet_id]
+        x, y = _point_at(_centreline(lanelet), base.s)
+        pose: Any = resolve_route_pose(
+            RouteRoadsidePose(ds=ds, side=side, anchor="end"), frame
+        )
+        assert math.hypot(pose.x - x, pose.y - y) < 30.0
 
     @staticmethod
     def _frame(nishishinjuku: tuple[Any, Any], lanelet_ids: tuple[int, ...]) -> Any:
