@@ -321,6 +321,26 @@ def test_two_actors_of_one_role_on_a_later_row_are_refused(tmp_path: Path) -> No
         trajectory_log_to_rollout(log)
 
 
+def test_two_actors_of_a_role_that_is_no_agent_do_not_stop_the_export(
+    tmp_path: Path,
+) -> None:
+    """Only the agents are read after the current row: two road users of
+    one role that come later (no agents) are not refused."""
+    late = {**CAR, "id": 8, "role": "late"}
+    twin = {**late, "id": 9}
+
+    def state(actor: dict, row: int) -> Optional[list]:
+        if actor in (late, twin) and row < 40:
+            return None
+        return _state(actor["id"], float(row), 0.0)
+
+    log = _write_log(
+        tmp_path / "Run.trajectory.jsonl", actors=(EGO, CAR, late, twin), state=state
+    )
+    rollout = trajectory_log_to_rollout(log)
+    assert [a.actor_id for a in rollout.agents] == [EGO["id"], CAR["id"]]
+
+
 def test_the_agents_are_the_road_users_on_the_scene_at_the_current_row(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

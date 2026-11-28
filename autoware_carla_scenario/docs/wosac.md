@@ -273,7 +273,8 @@ What the log does not hold is held, never made up:
   and are counted in `padded_steps`.
 - **A road user without a role name** has no id that holds across runs: it
   is left out, with a warning naming its actor id. Two road users of one
-  role on a row, or two roles of one object id, are refused.
+  role on the current row, or of an agent's role on any row, or two roles
+  of one object id, are refused.
 - **An agent re-spawned** -- a new actor under its role, as a walker CARLA's
   crowd took for run over comes back with a new actor id -- goes on as the
   same agent: an agent is followed by its role on every row, not by the

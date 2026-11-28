@@ -27,7 +27,7 @@ took for run over, re-spawned) goes on as the same agent.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -197,12 +197,21 @@ def object_type_of(type_id: str) -> int:
 
 
 def _roles_at(
-    log: _Log, states: Any, frame: int, include_ego: bool, path: Path
+    log: _Log,
+    states: Any,
+    frame: int,
+    include_ego: bool,
+    path: Path,
+    only: Optional[Container[str]] = None,
 ) -> tuple[dict[str, tuple[int, int]], list[int]]:
     """The road users of the (N, 10) actor *states* of the tick on *frame*
     that are on the scene, by canonical role: each one's (index in *states*,
     actor id), in the order the log has them; and the actor ids of the ones
-    without a role name.  Two of one role are refused."""
+    without a role name.  Two of one role are refused.
+
+    With *only* (the agents' roles), the others are left out unchecked: a
+    road user that is not an agent is not read, so two of its role on a row
+    after the current one do not stop the export."""
     roles: dict[str, tuple[int, int]] = {}
     unnamed: list[int] = []
     for index in np.flatnonzero(log.present(states, frame)):
@@ -214,6 +223,8 @@ def _roles_at(
             unnamed.append(actor_id)
             continue
         role = canonical_role_name(actor.role)
+        if only is not None and role not in only:
+            continue
         if role in roles:
             raise ValueError(
                 f"{path}: actors {roles[role][1]} and {actor_id} are both "
@@ -339,6 +350,7 @@ def trajectory_log_to_rollout(
     frame_of = _MapFrame.of(log.map) if map_frame else _MapFrame(np.zeros(3))
     actor_ids = [actor_id for actor_id, _ in roles]
     actors = [log.actors[i] for i in actor_ids]
+    agent_roles = {role for _, role in roles}
 
     # Row 0 is the current one, which every agent is on; the rest hold the
     # last pose where an agent is not.  An agent is its role on every row,
@@ -354,7 +366,7 @@ def trajectory_log_to_rollout(
             positions[row] = positions[row - 1]
             headings[row] = headings[row - 1]
         states = log.states(frame)
-        on_row, _ = _roles_at(log, states, frame, include_ego, path)
+        on_row, _ = _roles_at(log, states, frame, include_ego, path, agent_roles)
         found = [on_row.get(role) for _, role in roles]
         here = np.array([f is not None for f in found], dtype=bool)
         if not here.any():
