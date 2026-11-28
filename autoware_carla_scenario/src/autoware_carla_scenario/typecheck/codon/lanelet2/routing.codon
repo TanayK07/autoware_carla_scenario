@@ -1,10 +1,10 @@
 # Model of lanelet2.routing, for the checker (docs/typecheck.md): the routing
 # graph and the neighbours it gives a lanelet (following, beside and
 # conflicting), which it hands out as ConstLanelets (a Lanelet goes in;
-# core.codon), and the shortest path between two lanelets. Its routes,
-# other paths and costs are not declared.
+# core.codon), the lanelets it has, and the shortest path between two
+# lanelets. Its routes, other paths and costs are not declared.
 
-from lanelet2.core import ConstLanelet, LaneletMap
+from lanelet2.core import ConstLanelet, LaneletMap, LaneletSubmap
 from lanelet2.traffic_rules import TrafficRules
 
 
@@ -51,6 +51,11 @@ class RoutingGraph:
     # them out as ConstLanelets; lanelet2's own binding wraps each in a
     # ConstLaneletOrArea, which the framework unwraps at run time.
     def conflicting(self, lanelet: ConstLanelet, routingCostId: int = 0) -> List[ConstLanelet]:
+        raise NotImplementedError()
+
+    # The lanelets (and areas) the graph has: those its traffic rules let
+    # the participant use.
+    def passableLaneletSubmap(self) -> LaneletSubmap:
         raise NotImplementedError()
 
     # The shortest path from one lanelet to another, both included, or None

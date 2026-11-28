@@ -175,7 +175,7 @@ lanelet with a `turn_direction` tag):
 | Key | Values | Meaning |
 |-----|--------|---------|
 | `length` | `{min, max}` metres | Its length along the route. No `max`: grown to at most **300 m**, so a `min` above 300 m needs a `max` (refused otherwise). |
-| `lanes_left`, `lanes_right` | `{min, max}` counts | How many same-direction lanes lie on that side (routing-graph neighbours, lane-changeable or not, counted outwards), on **every** lanelet of the segment. `{min: 1}` reads "at least one". |
+| `lanes_left`, `lanes_right` | `{min, max}` counts | How many same-direction lanes lie on that side, on **every** lanelet of the segment, counted outwards abreast of its middle: routing-graph neighbours (lane-changeable or not), and lanes the graph does not relate that lie just beyond the outer bound ([Lanes beside](#lanes-beside)). `{min: 1}` reads "at least one". |
 | `opposite_lane` | `any` / `yes` / `no` | Whether an opposite-direction lane runs beside the road, on every lanelet of the segment (`yes`) or on none (`no`). |
 | `shape` | `any` / `straight` / `curved_left` / `curved_right` | By the **net heading change** from the segment's start point to its end point: within +-15 deg is `straight`, above +15 deg (anticlockwise) `curved_left`, below -15 deg `curved_right`. An S-bend with no net change reads straight. |
 | `stop_line` | `any` / `yes` / `no` | Whether its **last** lanelet owns a stop line (any of the three patterns `has_stop_line` uses). |
@@ -258,8 +258,16 @@ from 0.
 * **`roadside`** -- abreast of route s `base + ds`, beyond the road's edge on
   `side` -- past every same-direction lane and, when the opposite road is on
   that side, past it too, taking each lane's lanelet abreast of the route
-  point -- `kerb_distance` metres out (negative: onto the road). Faces along
-  the route.
+  point ([Lanes beside](#lanes-beside)) -- `kerb_distance` metres out
+  (negative: onto the road). The kerb is the outer lane's outer bound --
+  the one on that side of a lane running the route's way, the other of an
+  opposite lane -- and it is outside every road lanelet: while the point just
+  past it is still on one running along the road there (within 30 deg of
+  the route's heading either way: one the walks did not reach, such as a
+  junction lanelet overlapping the road), the kerb moves out to where the
+  line from the route point leaves that lanelet. One running across it -- the
+  crossing road abreast of a junction's mouth -- stops it there, on that
+  road, rather than carrying the kerb along it. Faces along the route.
 
 A pose the map cannot give -- no opposite lane there, no crosswalk on that
 leg, no lanelet from that approach, a `ds` running off the map -- raises when
@@ -419,7 +427,9 @@ far enough away.
 A **match** is a sequence of lanelets, each following the one before in the
 routing graph (vehicle participant, German traffic rules -- the same graph the
 constraint sweeper builds; no lane changes, no lanelet twice), cut into the
-pattern's segments in order:
+pattern's segments in order. A lanelet the graph leaves out -- one its
+traffic rules refuse, `participant:vehicle=no` -- is never part of a match,
+not even a lone one:
 
 * lane segments cover non-junction lanelets, junction segments junction
   lanelets (`turn_direction` tagged), so a lane segment always ends where the
@@ -498,11 +508,33 @@ for `J/2 < u <= J + 10 m`. For a junction at the end of the route, the lanelet
 it leaves on is the straightest successor (and for one at the start, the
 straightest predecessor is the one it enters on).
 
+### Lanes beside
+
+The same-direction lane beside a lane, on one side, is its routing-graph
+neighbour (`left`/`adjacentLeft`, `right`/`adjacentRight`). Where the graph
+has none -- a map whose lanes each have their own bound linestrings, a small
+gap between them -- it is the lane found just beyond the outer bound, probed
+as the opposite lane is (below: 1 m past the bound's point nearest the point
+abreast, within **4 m** of the probe): the nearest non-junction road lanelet
+there whose centreline lies at least 1 m out on that side (not the lane's
+own lanelet ahead or behind), if it heads within **30 deg** of the lane and
+no road border, kerb (`curbstone`), fence, guard rail or wall parts them (one
+as the bound of either facing the other, or crossing the gap between those
+bounds). One running the other way there is the opposite road, not a lane
+beside. A junction lanelet has only its graph neighbours. The walk outwards
+takes the graph neighbour first and this only where there is none, so a road
+whose lanes share their bounds counts as it always did. `lanes_left`/
+`lanes_right`, the opposite lane, `opposite` poses' `lane` and `roadside`
+poses all walk out this way. `lane` and `crossing` poses' `d_lane` does not:
+it steps through routing-graph neighbours only, so `lanes_right: {min: 1}`
+does not promise that `d_lane: -1` resolves where the lane beside is one the
+graph does not relate.
+
 ### Opposite lanes
 
 The opposite lane abreast of a point is a road lanelet whose heading differs
 by at least **150 deg**, beside the outermost same-direction lane on either
-side there: one sharing that lane's outer bound, else one within **4 m**
+side there ([Lanes beside](#lanes-beside)): one sharing that lane's outer bound, else one within **4 m**
 beyond it (probed 1 m past the bound's nearest point). Both lanes are followed
 along (forwards and backwards through the routing graph, not across a
 junction) to the lanelet whose centreline is nearest the point, so it is the

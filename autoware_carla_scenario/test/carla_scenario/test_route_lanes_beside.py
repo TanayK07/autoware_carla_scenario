@@ -1,0 +1,250 @@
+"""Lanes beside a lane that the routing graph does not relate to it (#2641).
+
+On the nishishinjuku fixture the four southbound lanes of one road are
+lanelets 3, 4, 98 and 99: 3, 4 and 98 share their bounds, and so are routing-
+graph neighbours, but 99 has bounds of its own (364/365 beside 98's 363), so
+the graph relates it to none of them.  Its opposite road (107) is beyond 99.
+A walk outwards through the graph alone stopped at 98: 3, 4 and 98 read as a
+three-lane road with no opposite lane, and a roadside pose on 98's right
+landed in 99.  A synthetic road shows the same with and without shared bounds,
+and a lanelet the traffic rules refuse is no route of its own.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+# autoware_lanelet2_extension_python must be imported before lanelet2.
+from autoware_lanelet2_extension_python.projection import MGRSProjector as _  # noqa: F401
+import lanelet2.core
+import lanelet2.geometry
+import pytest
+
+from autoware_carla_scenario import RouteLanePose, RouteOppositePose, RouteRoadsidePose
+from autoware_carla_scenario.route import parse_route_search
+from autoware_carla_scenario.route.frame import RouteFrame
+from autoware_carla_scenario.route.geometry import MapFeatures, _centreline, _point_at
+from autoware_carla_scenario.route.positions import resolve_route_pose
+from autoware_carla_scenario.route.search import find_route_matches
+
+from . import _route_maps as rm
+
+_DATA = Path(__file__).resolve().parents[3] / "data"
+_LONE_LANE = {"segments": [{"kind": "lane", "length": {"min": 40, "max": 60}}]}
+
+
+@pytest.fixture(scope="module")
+def nishishinjuku() -> tuple[Any, Any]:
+    from autoware_carla_scenario.sweeper.constraints import create_routing_graph
+    from autoware_carla_scenario.sweeper.map_loader import load_lanelet2_map
+
+    lanelet_map = load_lanelet2_map(
+        _DATA / "nishishinjuku.osm", _DATA / "nishishinjuku_carla.xodr"
+    )
+    return lanelet_map, create_routing_graph(lanelet_map)
+
+
+def _road_lanelets_at(lanelet_map: Any, x: float, y: float) -> list[int]:
+    features = MapFeatures(lanelet_map, None)  # type: ignore[arg-type]
+    return [
+        int(lanelet.id)
+        for distance, lanelet in lanelet2.geometry.findNearest(
+            lanelet_map.laneletLayer, lanelet2.core.BasicPoint2d(x, y), 8
+        )
+        if float(distance) == 0.0 and features.is_road(lanelet)
+    ]
+
+
+class TestNishishinjuku:
+    def test_99_is_beside_98_though_the_graph_does_not_say_so(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        features: Any = MapFeatures(*nishishinjuku)
+        assert features.neighbour(features.lanelet(98), "right") is None
+        assert features.neighbour(features.lanelet(99), "left") is None
+        assert features.lanes_beside(features.lanelet(98), "right") == 1
+        assert features.lanes_beside(features.lanelet(99), "left") == 3
+
+    @pytest.mark.parametrize("lanelet_id", [3, 4, 98, 99])
+    def test_every_lane_of_the_road_finds_the_opposite_road(
+        self, nishishinjuku: tuple[Any, Any], lanelet_id: int
+    ) -> None:
+        features: Any = MapFeatures(*nishishinjuku)
+        lanelet = features.lanelet(lanelet_id)
+        found = features.opposite(lanelet)
+        assert found is not None
+        assert (int(found[0].id), found[1]) == (107, "right")
+        # Four lanes: three beside each.
+        beside = features.lanes_beside(lanelet, "left") + features.lanes_beside(
+            lanelet, "right"
+        )
+        assert beside == 3
+
+    def test_opposite_lane_yes_matches_the_inner_lanes(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        spec = parse_route_search(
+            {
+                "segments": [{"kind": "lane", "opposite_lane": "yes"}],
+                "max_matches": 1000,
+            }
+        )
+        starts = {m.lanelet_ids[0] for m in find_route_matches(spec, *nishishinjuku)}
+        assert {3, 4, 98, 99} <= starts
+
+    def test_the_opposite_pose_of_an_inner_lane_resolves(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        frame = self._frame(nishishinjuku, (98,))
+        pose: Any = resolve_route_pose(
+            RouteOppositePose(ds=10.0, anchor="start"), frame
+        )
+        assert pose.lanelet_id == 107
+
+    @pytest.mark.parametrize("ds", [0.0, 20.0])
+    def test_the_roadside_of_98_on_the_right_is_off_the_road(
+        self, nishishinjuku: tuple[Any, Any], ds: float
+    ) -> None:
+        frame = self._frame(nishishinjuku, (98,))
+        pose: Any = resolve_route_pose(
+            RouteRoadsidePose(ds=ds, side="right", kerb_distance=0.5, anchor="start"),
+            frame,
+        )
+        assert _road_lanelets_at(nishishinjuku[0], pose.x, pose.y) == []
+
+    def test_no_roadside_pose_of_a_lone_lane_is_on_a_road_lanelet(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        spec = parse_route_search({**_LONE_LANE, "max_matches": 1000})
+        on_road = []
+        for match in find_route_matches(spec, *nishishinjuku):
+            frame = RouteFrame(match, *nishishinjuku)
+            for side in ("left", "right"):
+                pose: Any = resolve_route_pose(
+                    RouteRoadsidePose(ds=10.0, side=side, anchor="start"), frame
+                )
+                if _road_lanelets_at(nishishinjuku[0], pose.x, pose.y):
+                    on_road.append((match.lanelet_ids, side))
+        assert on_road == []
+
+    def test_a_lane_across_a_road_border_is_not_beside(
+        self, nishishinjuku: tuple[Any, Any]
+    ) -> None:
+        """558's right bound is a painted line, but a road border (2775)
+        runs in the gap to 124419, a private road beyond the kerb."""
+        features: Any = MapFeatures(*nishishinjuku)
+        assert features.neighbour(features.lanelet(558), "right") is None
+        assert features.lanes_beside(features.lanelet(558), "right") == 0
+        assert features.lanes_beside(features.lanelet(124419), "left") == 0
+
+    @pytest.mark.parametrize(
+        ("lanelet_id", "ds", "side"),
+        [(133, -5.0, "right"), (132, -5.0, "right"), (225, 0.0, "right")],
+    )
+    def test_a_roadside_pose_at_a_junction_mouth_stays_near_the_route(
+        self, nishishinjuku: tuple[Any, Any], lanelet_id: int, ds: float, side: str
+    ) -> None:
+        """Abreast of a junction's mouth the line out of the route runs
+        along the crossing road: the kerb does not step down it."""
+        frame = self._frame(nishishinjuku, (lanelet_id,))
+        base: Any = resolve_route_pose(RouteLanePose(ds=ds, anchor="end"), frame)
+        lanelet = nishishinjuku[0].laneletLayer[base.lanelet_id]
+        x, y = _point_at(_centreline(lanelet), base.s)
+        pose: Any = resolve_route_pose(
+            RouteRoadsidePose(ds=ds, side=side, anchor="end"), frame
+        )
+        assert math.hypot(pose.x - x, pose.y - y) < 30.0
+
+    @staticmethod
+    def _frame(nishishinjuku: tuple[Any, Any], lanelet_ids: tuple[int, ...]) -> Any:
+        spec = parse_route_search({**_LONE_LANE, "max_matches": 1000})
+        (match,) = [
+            m
+            for m in find_route_matches(spec, *nishishinjuku)
+            if m.lanelet_ids == lanelet_ids
+        ]
+        return RouteFrame(match, *nishishinjuku)
+
+
+def _road(spacing: float) -> tuple[Any, Any]:
+    """Three eastbound lanes (ids 1-3, left to right) and a westbound one (9)
+    on their left, their centrelines *spacing* metres apart: 3.5 m shares
+    the bounds, more leaves a gap between them."""
+    builder = rm._Builder()
+    for lanelet_id, y in ((1, 0.0), (2, -spacing), (3, -2.0 * spacing)):
+        builder.lanelet(lanelet_id, rm._line((0.0, y), (100.0, y)))
+    builder.lanelet(9, rm._line((100.0, spacing), (0.0, spacing)))
+    return builder.map, rm.routing_graph(builder.map)
+
+
+class TestASyntheticRoad:
+    @pytest.mark.parametrize("spacing", [2.0 * rm._HALF, 2.0 * rm._HALF + 0.2])
+    def test_lanes_and_the_opposite_lane_are_found_either_way(
+        self, spacing: float
+    ) -> None:
+        features: Any = MapFeatures(*_road(spacing))
+        counts = {
+            lanelet_id: (
+                features.lanes_beside(features.lanelet(lanelet_id), "left"),
+                features.lanes_beside(features.lanelet(lanelet_id), "right"),
+            )
+            for lanelet_id in (1, 2, 3)
+        }
+        assert counts == {1: (0, 2), 2: (1, 1), 3: (2, 0)}
+        for lanelet_id in (1, 2, 3):
+            found = features.opposite(features.lanelet(lanelet_id))
+            assert found is not None
+            assert (int(found[0].id), found[1]) == (9, "left")
+
+    def test_a_road_whose_lanes_share_bounds_walks_the_graph_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Where the graph relates the lanes, no step is taken by position."""
+        features: Any = MapFeatures(*_road(2.0 * rm._HALF))
+        assert features.neighbour(features.lanelet(1), "right") is not None
+        stepped: list[int] = []
+        by_position = MapFeatures.beside_by_position
+
+        def spy(self: MapFeatures, lanelet: Any, side: str, x: float, y: float) -> Any:
+            found = by_position(self, lanelet, side, x, y)
+            if found is not None:
+                stepped.append(int(found.id))
+            return found
+
+        monkeypatch.setattr(MapFeatures, "beside_by_position", spy)
+        for lanelet_id in (1, 2, 3):
+            lanelet = features.lanelet(lanelet_id)
+            for side in ("left", "right"):
+                features.lanes_beside(lanelet, side)
+            features.opposite(lanelet)
+        assert stepped == []
+
+    def test_the_opposite_road_is_not_a_lane_beside(self) -> None:
+        features: Any = MapFeatures(*_road(2.0 * rm._HALF + 0.2))
+        lanelet = features.lanelet(1)
+        assert features.beside_by_position(lanelet, "left", 50.0, 0.0) is None
+        assert features.lanes_beside(lanelet, "left") == 0
+
+
+class TestARefusedLanelet:
+    def _map(self) -> tuple[Any, Any]:
+        builder = rm._Builder()
+        builder.lanelet(1, rm._line((0.0, 0.0), (100.0, 0.0)))
+        builder.lanelet(
+            2,
+            rm._line((0.0, 50.0), (100.0, 50.0)),
+            {"participant:vehicle": "no"},
+        )
+        return builder.map, rm.routing_graph(builder.map)
+
+    def test_it_is_not_in_the_routing_graph(self) -> None:
+        features: Any = MapFeatures(*self._map())
+        assert features.routable(features.lanelet(1))
+        assert not features.routable(features.lanelet(2))
+
+    def test_it_is_no_lone_match(self) -> None:
+        spec = parse_route_search({"segments": [{"kind": "lane"}]})
+        matches = find_route_matches(spec, *self._map())
+        assert [m.lanelet_ids for m in matches] == [(1,)]
